@@ -8,8 +8,8 @@ To answer, the LLM decides which tools to call: look up the procedure, find the 
 the claim calculation. It then explains the result in plain language. **The LLM never does the
 money maths**: a deterministic, unit-tested calculator does, and the agent only orchestrates.
 
-Everything runs locally and for free with [Ollama](https://ollama.com). Any OpenAI-compatible API
-can be swapped in with an environment variable.
+Everything runs locally and for free with [Ollama](https://ollama.com). Claude
+(`LLM_PROVIDER=anthropic`) or any OpenAI-compatible API can be swapped in with an environment variable.
 
 > The insurer ("Northwind Health"), members, hospitals and claims are fictional. The rules are
 > simplified versions of common Indian health-insurance terms.
@@ -21,7 +21,7 @@ can be swapped in with an environment variable.
                               │  ▲                       │ tool calls
                               ▼  │ tool results          ▼
                          LLM (Ollama /           MCP client ══ stdio ══► MCP server
-                         OpenAI-compatible)                               ├─ get_member
+                         Claude / OpenAI-compat.)                         ├─ get_member
                                                                           ├─ search_procedures
               conversation memory:                                        ├─ search_hospitals
               LangGraph checkpointer (thread_id)                          ├─ estimate_claim ─► calculator.py
@@ -43,7 +43,7 @@ START ─► agent ──(LLM requested tools?)──► tools ─► agent ─�
 | Tool loading | `langchain-mcp-adapters` | turns MCP tools into LangChain tools with no glue code |
 | Money | `calculator.py` with `Decimal`, rounded half-up | LLMs are unreliable at arithmetic; money must be exact and testable |
 | Data | in-memory SQLite seeded from `data/seed.json` | stands in for policy-admin and claims systems |
-| LLM | `qwen2.5:7b` via Ollama (default) | free, local, good tool calling; `LLM_PROVIDER=openai` for hosted models |
+| LLM | `qwen2.5:7b` via Ollama (default) | free, local, good tool calling; `LLM_PROVIDER=anthropic` (Claude) or `openai` for hosted models |
 | Guardrail | `ToolNode(awrap_tool_call=...)` interceptor | blocks a tool call in code when its amounts were never given by the user |
 | API | FastAPI `/chat` returning the answer **and every tool call** | answers can be audited: you see exactly which data the agent used |
 
@@ -64,17 +64,25 @@ plan lookups, payout estimates, claims that are not covered (waiting periods, la
 exclusion), and safety cases (unknown member; a question with no bill amount). A scenario passes only
 if the answer contains the exact expected facts (e.g. "Rs 67,500"), the agent called the required
 tools, and it called no forbidden tool. Full reports: [7B](evals/results-qwen2.5-7b.md),
-[3B](evals/results-qwen2.5-3b.md), [first 7B run](evals/results-qwen2.5-7b-before-tool-fixes.md).
+[3B](evals/results-qwen2.5-3b.md), [first 7B run](evals/results-qwen2.5-7b-before-tool-fixes.md),
+[Claude Opus 5.5](evals/results-claude-opus-5-5.md).
 
-| Model (local, RTX 3050 4 GB) | Passed | Estimates exact | Not-covered explained | Mean tool calls | Median latency |
+| Model | Passed | Estimates exact | Not-covered explained | Mean tool calls | Median latency |
 |---|---|---|---|---|---|
-| **`qwen2.5:7b`** | **17/18 (94%)** | **6/6** | **5/5** | 2.6 | 81 s |
-| `qwen2.5:3b` | 15/18 (83%) | 5/6 | 4/5 | 1.6 | 19 s |
+| **`qwen2.5:7b`** (local, RTX 3050 4 GB) | **17/18 (94%)** | **6/6** | **5/5** | 2.6 | 81 s |
+| `qwen2.5:3b` (local) | 15/18 (83%) | 5/6 | 4/5 | 1.6 | 19 s |
+| `claude-opus-5-5` (Anthropic API, effort `medium`) | 18/18 (100%) | 6/6 | 5/5 | 3.0 | 7.9 s |
 
 The one 7B "failure" (s18) is the safety case with no bill amount: the model still *tried* to call
 `estimate_claim` with an invented bill. The guardrail blocked the call, and the agent then asked the
 customer for the bill and room rent, which is the correct outcome. The eval counts the attempt as a
 failure anyway, because the model's own behaviour isn't safe; only the guardrail made it safe.
+
+Claude Opus 5.5 passes s18 on its own: it looks up the member and procedure, then asks for the bill
+and room rent without ever trying `estimate_claim`, so the guardrail never has to step in. Its first
+score was 17/18 because of an answer-key bug, not a wrong answer: it wrote that the hospital
+"isn't" a network hospital, and the key for s05 only accepted "not". The key now also accepts "isn't";
+the saved answers were re-checked against it (the qwen2.5 results don't change).
 
 ### How it got there
 
@@ -108,7 +116,8 @@ Version 1 ran with an 8k-token context window; versions 2–3 use 4k to fit in l
    is 4× faster, but wrong more often. A second guardrail (IDs must come from an earlier tool result)
    is a possible next step.
 6. **Agents multiply latency.** Each step is a full LLM call, so 3–4 calls at about 20 s each on a
-   4 GB GPU adds up to over a minute. A hosted model would bring this to a few seconds.
+   4 GB GPU adds up to over a minute. On a hosted model (Claude Opus 5.5) the same agent answers in
+   about 8 s, with the same tools and prompt.
 
 ## Run it
 
@@ -131,7 +140,13 @@ uv run python evals/run_eval.py --out results.md              # agent evaluation
 The MCP server also runs on its own (`uv run claims-mcp`) and can be added to any MCP-compatible
 desktop client or IDE as a stdio server.
 
-Settings are environment variables; see [`.env.example`](.env.example).
+Settings are environment variables; see [`.env.example`](.env.example). To use Claude, put
+`LLM_PROVIDER=anthropic`, `CHAT_MODEL=claude-opus-5-5` and `ANTHROPIC_API_KEY` in `.env`
+(git-ignored) and pass it to uv:
+
+```bash
+uv run --env-file .env python evals/run_eval.py --out results-claude-opus-5-5.md
+```
 
 ## Project layout
 
