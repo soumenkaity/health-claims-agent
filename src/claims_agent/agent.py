@@ -43,6 +43,14 @@ def make_llm(settings: Settings) -> BaseChatModel:
 
         return ChatOllama(model=settings.chat_model, base_url=settings.ollama_url, temperature=0,
                           num_ctx=settings.num_ctx)
+    if settings.llm_provider == "anthropic":
+        from langchain_anthropic import ChatAnthropic
+
+        # Claude Opus 5.5 always thinks before it answers and rejects a temperature setting, so none
+        # is sent; `effort` controls how much it thinks. max_tokens covers the thinking plus the reply.
+        # The API key is read from ANTHROPIC_API_KEY.
+        return ChatAnthropic(model=settings.chat_model, max_tokens=16000,
+                             output_config={"effort": settings.llm_effort})
     if settings.llm_provider == "openai":
         from langchain_openai import ChatOpenAI
 

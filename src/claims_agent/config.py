@@ -9,8 +9,11 @@ def _env(name: str, default: str) -> str:
 
 @dataclass(frozen=True)
 class Settings:
-    # "ollama" (local, free) or "openai" (any OpenAI-compatible API: OpenAI, Groq, Together...)
+    # "ollama" (local, free), "anthropic" (Claude, needs ANTHROPIC_API_KEY)
+    # or "openai" (any OpenAI-compatible API: OpenAI, Groq, Together...)
     llm_provider: str = field(default_factory=lambda: _env("LLM_PROVIDER", "ollama"))
+    # Claude only: how much the model thinks before answering (low | medium | high | xhigh | max).
+    llm_effort: str = field(default_factory=lambda: _env("LLM_EFFORT", "medium"))
     chat_model: str = field(default_factory=lambda: _env("CHAT_MODEL", "qwen2.5:7b"))
     ollama_url: str = field(default_factory=lambda: _env("OLLAMA_URL", "http://localhost:11434"))
     # Context window for Ollama models; larger needs more memory. 4096 fits these conversations.
